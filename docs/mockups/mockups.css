@@ -207,14 +207,20 @@ table.grid {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  text-transform: uppercase;
 }
+
+.grid.tight th, .grid.tight td { padding: 0 3px; font-size: 12px; }
+.grid.tight td.via { font-size: 10px; }
+.grid.tight td.ok, .grid.tight td.near { font-weight: 700; }
 
 .grid th:first-child, .grid td:first-child { text-align: left; padding-left: 10px; }
 .grid td:last-child, .grid th:last-child { padding-right: 10px; }
 .grid td.ev { font-weight: 600; }
 .grid td.pb { font-weight: 700; }
 .grid td.na { color: #c0cacc; }
+
+.grid td.conv { color: var(--muted); font-style: italic; font-weight: 600; }
+.grid td.via { color: var(--faint); font-size: 11px; }
 
 .grid td.ok { color: var(--good); background: var(--good-bg); font-weight: 650; }
 .grid td.near { color: var(--close); background: var(--close-bg); font-weight: 650; }
@@ -371,6 +377,43 @@ details.swim[open] > summary { background: #f8fafa; }
 
 .legend { display: flex; gap: 10px; padding: 0 12px 8px; font-size: 11.5px; color: var(--muted); }
 .legend i { display: inline-block; width: 10px; height: 10px; margin-right: 4px; border-radius: 3px; vertical-align: -1px; }
+
+.fetching {
+  position: sticky;
+  top: 58px;
+  z-index: 4;
+  width: max-content;
+  margin: 8px auto 0;
+  padding: 5px 12px 5px 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 999px;
+  background: #e4f1f1;
+  color: var(--teal-deep);
+  font-size: 12px;
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgb(20 34 38 / 12%);
+}
+
+.fetching::before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid #a9cfcf;
+  border-top-color: var(--teal);
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.skel { display: block; height: 10px; border-radius: 5px; background: #e8eeee; }
+
+.star-note { margin: 4px 12px 0; font-size: 11.5px; color: var(--muted); }
+
+details.acc.gala > summary { background: #f8fafa; border-bottom: 1px solid var(--line); }
+details.acc.gala:not([open]) > summary { border-bottom: 0; }
 
 .mock-note { margin: 10px 12px; font-size: 10.5px; color: var(--faint); text-align: center; }
 
