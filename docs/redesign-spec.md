@@ -6,7 +6,7 @@ Checked against the live sources on 30 November 2026.
 
 ## 1. Summary
 
-The app becomes four short, phone-first tabs (Swims, PBs, QTs, Rankings) for a **list of swimmers Ben manages himself**. It starts with 3, and he adds more on request in Settings. Users pick a swimmer from the switcher at the top left and can't type in numbers. One season picker in the header (2027 / 2028) chooses the championship year, and each level rolls over on its own closing date.
+The app becomes four short, phone-first tabs (Swims, PBs, QTs, Rankings) for a **list of swimmers Ben manages himself**. The list lives in the repo (`config/swimmers.json`). It starts with 3, and new swimmers are added by a code change when Ben asks. Users pick a swimmer from the switcher at the top left or in Settings, and can't add, edit or remove swimmers in the app. One season picker in the header (2027 / 2028) chooses the championship year, and each level rolls over on its own closing date.
 
 - **Swims**: the last 3 galas, with one 44px row per race (position, race, time). Tap a row to see the gap to the Cheshire and North West standards.
 - **PBs**: one row per event in stroke accordions that start collapsed. Columns are 25m PB, 50m PB, Cheshire, North West and National.
@@ -46,7 +46,7 @@ Two problems are fixed by the season picker (section 5.7):
 
 | Need | Source | Checked 30 Nov 2026 | Use |
 | --- | --- | --- | --- |
-| Name, birth year, gender, club and SC/LC PBs for each swimmer Ben adds | `swimmingresults.org/biogs/biogs_details.php?tiref=N` | 200 OK, 0.4–0.5 s. Includes PB and calendar-year season-best columns. An unknown number returns **200 with an empty page**, not an error. | Yes (already used). |
+| Name, birth year, gender, club and SC/LC PBs for each swimmer in `config/swimmers.json` | `swimmingresults.org/biogs/biogs_details.php?tiref=N` | 200 OK, 0.4–0.5 s. Includes PB and calendar-year season-best columns. An unknown number returns **200 with an empty page**, not an error. | Yes (already used). |
 | Full swim history with dates | `individualbest/…`, `individualalltimes/`, `showmeets/` | Cloudflare 403, an email login, and disallowed in robots.txt | No. Do not try to get past the bot check. |
 | Position, race and time at a gala | SportSystems HTML on the club host (`swimwarriors.z33.web.core.windows.net`), or any SportSystems link pasted in Settings | 200 OK, currently *Warriors Percy Mason Memorial 2026*. Lists **every swimmer at the meet**, from every club. | Yes. Find the rows by the name and club from the biog, and save the last 3 galas per swimmer (5.1). |
 | Rankings places | `12months/last12.php` | 200 OK, 1.0–1.8 s per page, **maximum 100 rows per request** | Yes, via the daily snapshot only (section 6). |
@@ -66,12 +66,12 @@ Swim England's [Terms of Use](https://www.swimming.org/swimengland/website-terms
 - at most 2 requests at a time;
 - a 15-minute backoff after any bot check, shared through Redis;
 - rankings come only from the daily snapshot plus rate-limited manual updates (about 85 requests per listed swimmer per day);
-- look up only numbers Ben adds in Settings; there is no free-form lookup and no enumeration of numbers.
+- look up only the numbers in `config/swimmers.json`. There is no free-form lookup, no in-app adding, and no enumeration of numbers.
 
 Privacy rules:
 
 - Keep the passcode on every page and `noindex`.
-- Store only the swimmers on Ben's list. Removing one in Settings deletes their profile, galas and rankings keys.
+- Store only the swimmers on Ben's list. When one is removed from the config, the next cron deletes their profile, galas and rankings keys.
 - Swims shows only the selected swimmer's rows, never everyone at a meet.
 
 ## 4. Information architecture
@@ -200,7 +200,7 @@ Saved data (Swims):
 
 ![Swims fetching](mockups/screenshots/swims-fetching.png)
 
-A swimmer Ben has just added, with nothing saved yet:
+A swimmer newly added to the config, with nothing saved yet:
 
 ![Rankings first load](mockups/screenshots/rankings-first-load.png)
 
@@ -213,7 +213,7 @@ The rule: **no page waits on Swim England or the club site.** Every page renders
   - Rankings: a manual **Update now**, a first load, or the daily snapshot being more than 26 hours old.
   - Swims: on ↻, or on open when the saved gala is more than 2 minutes old on a gala day (when the meet index changed today).
   - PBs: on ↻, or when the profile is more than 6 hours old.
-  - A swimmer Ben has just added in Settings: on every tab until their first data arrives.
+  - A swimmer newly added to `config/swimmers.json`: on every tab until their first data arrives.
 - **With saved data**: show it straight away. The meta line says how old it is (`Showing yesterday 05:02`). When the background job finishes, the page swaps in the new data and the pill disappears.
 - **With no saved data** (a swimmer just added to the list): the same pill over **placeholder rows**. On Rankings, event names come from the profile as soon as it loads (about 0.5 s), with grey bars in the place cells, and the meta line says `First load for this swimmer · about a minute`. PBs and Swims do the same with their own row shapes.
 - **On failure**: the pill becomes muted text for 5 s, such as `Couldn't update · showing 05:02`, or `Swim England is busy · try later` after a bot check. The saved data stays.
@@ -229,7 +229,7 @@ The rule: **no page waits on Swim England or the club site.** Every page renders
 
 - Opened from the swimmer name at the top left. It is a plain list of Ben's swimmers, showing name and club, gender and birth year from Swim England, with a tick on the current one.
 - **There is no number field and nothing to add or remove here.** Tapping a name switches the swimmer and closes the sheet.
-- Names, club, gender and birth year come from the biog when Ben adds the swimmer. The mockup shows the three seed swimmers.
+- Names, club, gender and birth year come from `config/swimmers.json` (5.8), so the switcher never waits on Swim England. The mockup shows the three swimmers in the starting list.
 
 ### 5.7 Season picker
 
@@ -255,19 +255,27 @@ As on 5 Jan 2027 (season 2028, Cheshire 2028 not released, NW still on 2027):
 
 ![Settings](mockups/screenshots/settings.png)
 
-Settings is a list of four rows: meet results link (the existing feature), **Swimmers** (the admin list), rankings update (last run, **Update now**) and lock. The source notes and links to the standards PDFs move here.
+Settings is a list of four rows: meet results link (the existing feature), **Swimmers** (select only), rankings update (last run, **Update now**) and lock. The source notes and links to the standards PDFs move here.
 
-Swimmers (admin):
+Swimmers (select only):
 
 ![Settings swimmers](mockups/screenshots/settings-swimmers.png)
 
-- **The only place swimmers are managed.** It is behind the app passcode like the rest of Settings. Optionally, an `ADMIN_PASSCODE` env var, if set, protects Settings with a second code, so other parents can only pick.
-- **Add**: Ben types a Swim England number and taps **Add**.
-  - The server action checks it against the biog. An unknown number shows `No swimmer found for 1234567`; a bot check shows `Swim England is busy · try later`.
-  - On success it stores name, club, birth year and gender, and starts the profile, galas and first rankings build in the background.
-- **Remove** (✕, with a confirmation): deletes the swimmer and their Redis keys.
-- **No hard cap.** The list starts at 3. Each swimmer adds about 85 requests and about 50 s to the daily rankings job.
-- **Seeding**: if `st:swimmers` is empty on first run, the app adds the numbers in the `SEED_SWIMMERS` env var, one at a time, through the same Add path. That path fetches the biog, stores the details and starts the first build. The numbers stay out of the code. Ben's starting list (Swim England tirefs, details from their public biographies, checked 30 Nov 2026):
+- **Select only.** This is the same list as the switcher (5.6), with a tick on the current swimmer. Tapping a name selects it. There is **no way to add, edit or remove a swimmer in the app**: no number field, no ✕, no admin code.
+- **The list lives in the repo**, in `config/swimmers.json`, in switcher order. The first entry is the default:
+
+  ```json
+  [
+    { "se": "1820449", "name": "Mia Clarke",    "club": "Warrington Warriors SC", "gender": "F", "yob": 2016 },
+    { "se": "1798851", "name": "Zach Hill",     "club": "Warrington Warriors SC", "gender": "M", "yob": 2015 },
+    { "se": "1742502", "name": "Logan Dearden", "club": "Warrington Warriors SC", "gender": "M", "yob": 2015 }
+  ]
+  ```
+
+- **Adding a swimmer** is a code change when Ben asks: add a line with the details from their public biography, open a PR, and deploy. On the first visit, and at the next 05:00 cron, the new swimmer shows the fetching pill with placeholder rows (5.5) while their first build runs.
+- **Removing a swimmer** is also a code change: delete the line. The app ignores Redis keys for numbers that aren't in the file, and the cron deletes them.
+- **No hard cap.** Each swimmer adds about 85 requests and about 50 s to the daily rankings job.
+- **Starting list** (Swim England tirefs, details from their public biographies, checked 30 Nov 2026):
 
   | Tiref | Name | Club | Gender | Born | Comparison age 2027 |
   | --- | --- | --- | --- | --- | --- |
@@ -305,7 +313,7 @@ Replaying a cold Rankings load for Mia, from a VM whose Cloudflare edge is `IAD`
 | # | Change | Expected impact |
 | --- | --- | --- |
 | R1 | **Separate Refresh from rankings.** ↻ updates galas and PBs only. | Rankings stay warm through gala days. |
-| R2 | **Daily snapshot** (Ben approved). Vercel Cron `0 5 * * *` calls `/api/cron/rankings` (protected by `CRON_SECRET`, `maxDuration` 300). It rebuilds `st:rankings:{se}:{ageAt}` for **every swimmer on Ben's list**, one at a time, under a lock. A run does as many swimmers as fit in about 240 s (about 4), then re-calls itself with a cursor through `after()` for the rest. **Update now** and adding a swimmer in Settings start the same job for one swimmer. | Load time drops from about 50 s to one Redis read plus render, **about 0.2–0.5 s**. A failed run leaves the previous snapshot visible with its date. |
+| R2 | **Daily snapshot** (Ben approved). Vercel Cron `0 5 * * *` calls `/api/cron/rankings` (protected by `CRON_SECRET`, `maxDuration` 300). It rebuilds `st:rankings:{se}:{ageAt}` for **every swimmer on Ben's list**, one at a time, under a lock. A run does as many swimmers as fit in about 240 s (about 4), then re-calls itself with a cursor through `after()` for the rest. **Update now**, or the first visit to a swimmer with no snapshot, starts the same job for one swimmer. | Load time drops from about 50 s to one Redis read plus render, **about 0.2–0.5 s**. A failed run leaves the previous snapshot visible with its date. |
 | R3 | **Saved data first, with the fetching pill** (5.5). | First paint under 0.5 s every time, including a just-added swimmer's first load (placeholder rows, then data in about a minute). |
 | R4 | **Reuse the profile** (`st:profile:{se}`), and key snapshot cells by event, course and level instead of the PB. | One request fewer per build, and no cold cells after a PB. |
 | R5 | **Read at most 3 national pages** (`>300`). | About 2–10 fewer requests per build. |
@@ -360,18 +368,17 @@ data/standards/se-national-summer-2026.json
 | Key | Value | Expiry | Notes |
 | --- | --- | --- | --- |
 | `st:results-index` | `{url, savedAt}` | none | Rename of `mia:results-index`; read the old key as a fallback |
-| `st:swimmers` | `[{se, name, club, yob, gender, addedAt}]` | none | Ben's list. Written only by the Settings admin actions. Cron targets. |
 | `st:profile:{se}` | `{profile, fetchedAt}` | 7 days (stale after 6 h) | Kept beyond 6 h so there is always something to show |
 | `st:galas:{se}` | `[{meetKey, name, date, course, swims:[…], savedAt}]`, newest 3 | none | Swims history |
 | `st:rankings:{se}:{ageAt}` | `{cells:[…], fetchedAt, ms, blocked}` | none, overwritten | Daily snapshot |
 | `st:job:{kind}:{se}` | `{state: running\|done\|failed, startedAt, finishedAt, error}` | 600 s | Drives the fetching pill; `SET NX` acts as the lock |
 | `st:rankings-manual:{se}` | `1` | 1800 s | Rate limit for Update now |
 | `st:blocked-until` | epoch ms | 900 s | Shared bot-check backoff |
-| `st:cron-cursor` | index into `st:swimmers` | 3600 s | Where a chained cron run resumes |
+| `st:cron-cursor` | index into `config/swimmers.json` | 3600 s | Where a chained cron run resumes |
 
 ### 7.3 Environment
 
-- **Add** `CRON_SECRET` and `SEED_SWIMMERS=1820449,1798851,1742502`, which is used only when `st:swimmers` is empty. `ADMIN_PASSCODE` is optional. The live list lives in Redis and never in code. The `1820449` default in `lib/config.ts` goes.
+- **Add** `CRON_SECRET`. The swimmer list is `config/swimmers.json`, not env or Redis. No admin code is needed. The `1820449` default in `lib/config.ts` goes.
 - **Remove** `SWIMMER_NAME`, `SWIMMER_MEMBERSHIP`, `SWIMMER_YEAR_OF_BIRTH`, `SWIMMER_GENDER` and `RANKINGS_REVALIDATE_SECONDS`.
 - `SWIMMER_CLUB_MATCH` and `RANKINGS_AGE_AT` stay as optional overrides.
 
@@ -379,8 +386,8 @@ data/standards/se-national-summer-2026.json
 
 Keep the existing parsers and tests; they are the valuable part.
 
-- **Swimmer**: `lib/swimmer.ts` resolves the swimmer from `?se`, then `st_se`, then the first entry in `st:swimmers`. A number not on the list is ignored. The `namesMatch(…, SWIMMER_NAME)` checks go; the biog's member-number check stays. Gala rows are matched on the stored name and club.
-- **Admin actions**: `addSwimmer(se)` and `removeSwimmer(se)` are server actions that run only after the passcode (and `ADMIN_PASSCODE`, if set) is checked. No other code path writes `st:swimmers`.
+- **Swimmer**: `lib/swimmer.ts` resolves the swimmer from `?se`, then `st_se`, then the first entry in `config/swimmers.json`. A number not in the file is ignored. The `namesMatch(…, SWIMMER_NAME)` checks go; the biog's member-number check stays. Gala rows are matched on the configured name and club.
+- **Swimmer list**: `config/swimmers.json` is read-only at runtime. There are no server actions or API routes that add, edit or remove swimmers. A unit test checks its shape: unique 7-digit `se` values, gender `F`/`M`, a plausible `yob`, and at least one entry.
 - **Standards and season**: `lib/standards.ts` gets `standardFor(level, season, event, age, gender)`, which returns `{time, raw, fallback}`. `lib/season.ts` handles active seasons, the effective season per level and the age offset.
 - **Background jobs**: `lib/jobs.ts` (start, status, lock), `app/api/status/route.ts`, `app/api/cron/rankings/route.ts`, and `vercel.json` `crons`. The cron also refreshes saved swimmers' galas.
 - **Rankings**: `lib/load-rankings.ts` splits into `lib/rankings/build.ts` and `lib/rankings/store.ts`.
@@ -400,7 +407,7 @@ Keep the existing parsers and tests; they are the valuable part.
 - No page waits on an external site. Every refresh shows the pill over saved data.
 - A new swimmer sees the pill with placeholder rows, not a blank page.
 - The switcher lists Mia Clarke, Zach Hill and Logan Dearden and has no text field. `?se=` with a number not on the list shows Mia.
-- Adding or removing a swimmer works only in Settings. After the cron run, every swimmer on the list has a snapshot from today.
+- Settings → Swimmers only selects; there is nothing anywhere in the app to add, edit or remove a swimmer. After the cron run, every swimmer in `config/swimmers.json` has a snapshot from today.
 - ↻ never touches rankings.
 - `npm test` passes, with new tests for seasons, standards files, the snapshot store and the job lock.
 
@@ -416,7 +423,7 @@ Suggested PR order:
 
 1. **Standards v2 + season picker + QTs tab**: data and UI only. Fixes the county deadline.
 2. **Snapshots, background jobs and the fetching pill**, with rankings first. Refresh is decoupled.
-3. **Curated swimmers + last 3 galas**: Settings → Swimmers, seeding, the switcher sheet, a cron over the list, and gala history.
+3. **Swimmer list + last 3 galas**: `config/swimmers.json`, the switcher sheet and Settings → Swimmers (select only), a cron over the list, and gala history.
 4. **Compact Swims, PBs and Rankings UI** from the mockups.
 
 ## 10. Ben's decisions (30 Nov 2026)
@@ -425,7 +432,7 @@ Suggested PR order:
 2. **National**: always shown. QTs ages go up to 18+. PBs keep the NAT column at every age, with a comparison-age picker that defaults to the swimmer's age.
 3. **Before 2028 is published**: show 2027 times with `*` and a short note.
 4. **Season**: one picker, but each level follows its own closing date. NW stays on the current season until 31 Mar even after Cheshire has rolled over.
-5. **Swimmers**: Ben curates the list. It starts with 1820449 (Mia Clarke), 1798851 (Zach Hill) and 1742502 (Logan Dearden), and he adds more on request. It is managed only in Settings, behind the passcode. Users pick from the switcher; there is no free-form number lookup. The daily rankings snapshot runs for every swimmer on the list.
+5. **Swimmers**: Ben curates the list. It starts with 1820449 (Mia Clarke), 1798851 (Zach Hill) and 1742502 (Logan Dearden). The list lives in `config/swimmers.json` in the repo, and new swimmers are added by a code or config change when Ben asks. The app has no way to add, edit or remove swimmers: the switcher and Settings only select. Because of this, no admin code is needed. The daily rankings snapshot runs for every swimmer on the list.
 6. **Data approach**: carry on as now, behind the passcode, for 1–2 users, at low volume, with the daily rankings snapshot.
 7. **Swims**: keep and show the last 3 galas.
 8. **No NW Winter or Cheshire Junior levels.**
@@ -433,7 +440,6 @@ Suggested PR order:
 
 Open questions for Ben, all small:
 
-- **Admin code**: should Settings get a second code (`ADMIN_PASSCODE`) so other parents who know the app passcode can pick a swimmer but can't change the list?
 - **Boys' standards**: Zach and Logan need the boys' columns for Cheshire 2027, NW SS27 and the National cut-offs. These get transcribed from the PDFs. Ben could spot-check them.
 - **Gala history**: it starts filling in when this ships, so only the current meet shows at first. Should Ben paste older SportSystems links in Settings to backfill?
 

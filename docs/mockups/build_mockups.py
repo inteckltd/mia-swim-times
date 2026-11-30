@@ -424,7 +424,7 @@ def rankings_first_load():
   <div style="display:grid;grid-template-columns:1fr 56px 56px 64px;gap:6px;padding:6px 10px;background:#f8fafa;font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase"><span>Event</span><span style="text-align:right">CHE</span><span style="text-align:right">NW</span><span style="text-align:right">NAT</span></div>
   {rows}
 </div>
-<p class="mock-note">Mockup · swimmer just added in Settings, first rankings build running</p>
+<p class="mock-note">Mockup · swimmer newly added to the repo config, first rankings build running</p>
 """
     who = "<b>Logan Dearden</b><small>SE 1742502 · Boys · age 12 in 2027</small>"
     return page("Rankings first load", body, "rankings", TODAY, who=who)
@@ -498,19 +498,15 @@ def swimmer_sheet():
 
 
 def settings_swimmers_page():
-    status = {"1820449": "rankings 05:02 ✓", "1798851": "rankings 05:03 ✓", "1742502": "first build running…"}
     rows = "".join(
-        f'<div class="opt"><div><b>{name}</b><small>SE {se} · {status[se]}</small></div><span class="x">✕</span></div>'
-        for name, se, _, _ in CURATED
+        f'<div class="opt"><div><b>{name}</b><small>{sub}</small></div>'
+        f'<span class="{"tick" if on else "x"}">{"✓" if on else ""}</span></div>'
+        for name, _, sub, on in CURATED
     )
     body = f"""
-<p class="meta" style="padding-top:10px">Settings › Swimmers</p>
+<p class="meta" style="padding-top:10px">Settings › Swimmer</p>
 <div class="settings-list">{rows}</div>
-<div class="settings-list" style="padding:12px">
-  <p class="label" style="margin-top:0">Add swimmer</p>
-  <div class="field"><input inputmode="numeric" placeholder="Swim England number"><button class="btn">Add</button></div>
-</div>
-<p class="mock-note">Mockup · admin only · name, club, gender and birth year come from the public biography</p>
+<p class="mock-note">Mockup · select only · the list is set in the repo (config/swimmers.json); ask Ben to add a swimmer</p>
 """
     return page("Swimmers", body, "")
 
@@ -532,7 +528,7 @@ def settings_page():
     body = """
 <div class="settings-list">
   <div class="opt"><div><b>Meet results link</b><small>Automatic · club live-results page</small></div><span class="x">›</span></div>
-  <div class="opt"><div><b>Swimmers</b><small>3 · add or remove (admin)</small></div><span class="x">›</span></div>
+  <div class="opt"><div><b>Swimmers</b><small>Mia Clarke · 1 of 3</small></div><span class="x">›</span></div>
   <div class="opt"><div><b>Rankings update</b><small>Daily at 05:00 · last run 05:02 ✓</small></div><span class="x">›</span></div>
   <div class="opt"><div><b>Lock app</b><small>Asks for the passcode again</small></div><span class="x">›</span></div>
 </div>"""
