@@ -1,25 +1,28 @@
 # Swim times redesign: spec and design
 
-Status: **draft for Ben's approval**. Nothing here is built yet. Mockups are in [`docs/mockups/`](mockups/) with screenshots in [`docs/mockups/screenshots/`](mockups/screenshots/).
+Status: **draft for Ben's approval**, revised on 30 Nov 2026 with Ben's answers (section 10). Nothing here is built yet. Mockups are in [`docs/mockups/`](mockups/), and screenshots are in [`docs/mockups/screenshots/`](mockups/screenshots/).
 
 Checked against the live sources on 30 November 2026.
 
 ## 1. Summary
 
-The app becomes four short, phone-first tabs (Swims, PBs, QTs, Rankings) that work for any Swim England number, not only Mia's. A single season pill in the header (2027 / 2028) chooses which championship year's standards every tab compares against.
+The app becomes four short, phone-first tabs (Swims, PBs, QTs, Rankings) for a **list of swimmers Ben manages himself**. It starts with 3, and he adds more on request in Settings. Users pick a swimmer from the switcher at the top left and can't type in numbers. One season picker in the header (2027 / 2028) chooses the championship year, and each level rolls over on its own closing date.
 
-- **Swims**: one 44px row per race (position, race, time). Tap a row to see the gap to the Cheshire and North West standards.
-- **PBs**: one row per event, in stroke accordions that start collapsed. Columns are PB, Cheshire, North West, National and Cheshire long course.
-- **QTs**: pick an age, a gender and a level, and get a bare table of times.
-- **Rankings**: the same lists as today in a compact table. They are read from a daily Redis snapshot instead of being fetched from Swim England while you wait.
+- **Swims**: the last 3 galas, with one 44px row per race (position, race, time). Tap a row to see the gap to the Cheshire and North West standards.
+- **PBs**: one row per event in stroke accordions that start collapsed. Columns are 25m PB, 50m PB, Cheshire, North West and National.
+  - A PB missing on one course is shown converted and marked `≈`.
+  - A "Compare as age" picker defaults to the swimmer's age.
+- **QTs**: pick any age from 8 to 18+, a gender and a level, and get a bare table of times.
+- **Rankings**: read from a daily Redis snapshot instead of being fetched from Swim England while you wait.
+- **Loading**: every screen shows saved data at once. While newer data loads, a small **"Fetching updated times…"** pill appears. A swimmer Ben has just added, with nothing saved yet, gets the same pill over placeholder rows, never a blank page.
 
-Rankings are slow because one cold load makes about 85 Swim England requests, each taking 1–1.8 s on their server. That came to 50 s measured, against a 60 s limit. Pressing Refresh after a gala throws the rankings cache away. The fix is to stop Refresh clearing rankings and to build rankings in the background into Redis. Expected result: Rankings opens in well under a second.
+Rankings are slow because one cold load makes about 85 Swim England requests, each taking 1–1.8 s on their server. That came to 50 s measured, against a 60 s limit, and pressing Refresh after a gala throws the rankings cache away. The fix is to stop Refresh clearing rankings and to build a daily snapshot in the background. Expected result: Rankings opens in well under a second.
 
 Recommendation: **evolve this repo in place** through a short series of PRs, not a new app.
 
 ## 2. Does the app compare against this year's or next year's times?
 
-**Next year's (2027).** Both standards in the app are for championships held in 2027, which is the qualifying season that is open now.
+**Next year's (2027).** Both standards in the app are for championships held in 2027, which is the qualifying season open now.
 
 | Level | What the app uses | Course | Age used | Qualifying window |
 | --- | --- | --- | --- | --- |
@@ -30,54 +33,46 @@ Where this is in the code:
 
 - `data/qualifying-times.json` holds exactly one `county` object (`"id": "cheshire-2027"`, `"ageAtEndOfYear": 2027`) and one `regional` object (`"id": "senw-summer-2027"`). There is no other season and no selector.
 - `lib/standards.ts` computes age as `standard.ageAtEndOfYear - yearOfBirth`, so Mia is compared as an 11-year-old.
-- Rankings are different. `lib/config.ts` defaults `RANKINGS_AGE_AT` to `31/12/2026`, so the Rankings tab shows girls aged **10**. That is the same birth year and Swim England's normal 12-month age group, but the label differs from the standards tab.
+- Rankings are different. `lib/config.ts` defaults `RANKINGS_AGE_AT` to `31/12/2026`, so the Rankings tab shows girls aged **10**. That is Swim England's normal 12-month age group for the same birth year.
 
-Two problems to fix while adding the selector:
+Two problems are fixed by the season picker (section 5.7):
 
-1. The county window has `"until": null`. The README says the PDF gives no closing date, but the 2027 Championship Conditions (V2, 5 Nov 2026, clause 4) say entries close at **23:59 on Wednesday 23 December 2026**. The app never tells you the county deadline has passed.
-2. After 23 December the 2027 county window is shut, but the app will keep comparing against 2027 until someone edits the JSON. The 2028 county times are usually published in November (the 2026 V3 PDF was dated 24 Nov 2025 and the 2027 conditions 5 Nov 2026), so for most of 2027 there will be nothing published for 2028 yet.
-
-The season selector (section 5.6) handles both.
+1. The county window has `"until": null`. The 2027 Championship Conditions (V2, 5 Nov 2026, clause 4) say entries close at **23:59 on Wednesday 23 December 2026**, so the app never tells you the county deadline has passed.
+2. After 23 December the app would keep comparing against 2027 until someone edits the JSON. The 2028 county times usually come out around November, so for most of 2027 nothing will be published for 2028.
 
 ## 3. Data sources and constraints
 
-### 3.1 What each feature needs and where it can come from
+### 3.1 Where each feature's data comes from
 
-| Need | Source | Checked 30 Nov 2026 | Use? |
+| Need | Source | Checked 30 Nov 2026 | Use |
 | --- | --- | --- | --- |
-| Name, birth year, gender, club and SC/LC PBs for **any** SE number | `swimmingresults.org/biogs/biogs_details.php?tiref=N` | 200 OK, 0.4–0.5 s, includes PB and calendar-year season-best columns. An unknown number returns **200 with an empty page**, not an error. | Yes (already used). See 3.2. |
-| Full swim history with dates | `individualbest/personal_best.php`, `personal_best_time_date.php` | **403 Cloudflare "Just a moment"** | No. Do not try to get past the bot check. |
-| | `individualalltimes/` (Personal Swimming Record) | Behind an email login on the biog page | No. |
-| | `showmeets/` (Meet Results by Swimmer) | **Disallowed in robots.txt** | No. |
-| Position, race and time at a gala | SportSystems HTML on the club host (`swimwarriors.z33.web.core.windows.net`) or any SportSystems link pasted in Settings | 200 OK. Today it holds *Warriors Percy Mason Memorial 2026*. Pages list **every swimmer at the meet**, from every club. | Yes (already used). Find the rows by the name and club from the biog. |
-| Rankings places | `12months/last12.php` | 200 OK, not blocked by robots.txt. 1.0–1.8 s per page. **Maximum 100 rows per request**: `RecordsToView=500` returns an empty table. | Yes, from a background job (section 6). |
-| Cheshire county standards | Swim Cheshire PDFs: [2027 consideration times](https://results.swimcheshire.org/events/2027/Champs/documents/2027ConsiderationTimes.pdf), [2027 conditions](https://results.swimcheshire.org/events/2027/Champs/documents/2027CheshireCountyChampionshipConditions-V2.pdf) | Both genders, ages 10–16 and Open, 25m. 50m times converted to 25m are accepted. | Yes. Transcribe by hand into repo JSON. |
-| North West regional standards | [SS27 long-course qualifying times](https://swimnorthwest.org/wp-content/uploads/2026/07/SS27_qualifying_times.pdf) | Both genders, 11–12 through 17+, 50m, converted SC accepted | Yes. |
-| | NW Winter Regionals (25m), [2026 PDF](https://swimnorthwest.org/wp-content/uploads/2026/03/SENW-Winter-Regional-2026-Consideration-Times-v1.pdf) | Youngest band is 14/Under. The 2026 meet was 7–8 Nov 2026; 2027 is not published yet. | Optional level later (question for Ben). |
-| National standards | Swim England National Summer Meet | **No published qualifying times.** Entry is by invitation from the rankings, ages **13–18+ only**, 50m pool only, no converted times. Some third-party sites publish estimated 2026 cut-offs taken from start lists. | Blank below age 13. For 13+, see the question for Ben. |
-| "Long course Cheshire" | Swim Cheshire 2026 and 2027 event indexes | Only the County Championships (25m) and a Junior / Level 3 meet. That meet's 2027 times PDF currently returns an HTML error page. **No Cheshire long-course championship was found.** | Mockups show the Cheshire 25m times converted to 50m ("CHE L"). Question for Ben. |
+| Name, birth year, gender, club and SC/LC PBs for each swimmer Ben adds | `swimmingresults.org/biogs/biogs_details.php?tiref=N` | 200 OK, 0.4–0.5 s. Includes PB and calendar-year season-best columns. An unknown number returns **200 with an empty page**, not an error. | Yes (already used). |
+| Full swim history with dates | `individualbest/…`, `individualalltimes/`, `showmeets/` | Cloudflare 403, an email login, and disallowed in robots.txt | No. Do not try to get past the bot check. |
+| Position, race and time at a gala | SportSystems HTML on the club host (`swimwarriors.z33.web.core.windows.net`), or any SportSystems link pasted in Settings | 200 OK, currently *Warriors Percy Mason Memorial 2026*. Lists **every swimmer at the meet**, from every club. | Yes. Find the rows by the name and club from the biog, and save the last 3 galas per swimmer (5.1). |
+| Rankings places | `12months/last12.php` | 200 OK, 1.0–1.8 s per page, **maximum 100 rows per request** | Yes, via the daily snapshot only (section 6). |
+| Cheshire county standards | Swim Cheshire [2027 consideration times](https://results.swimcheshire.org/events/2027/Champs/documents/2027ConsiderationTimes.pdf) and [conditions](https://results.swimcheshire.org/events/2027/Champs/documents/2027CheshireCountyChampionshipConditions-V2.pdf) | Both genders, ages 10–16 and Open, 25m. 50m times converted to 25m are accepted. | Yes. Transcribe by hand into repo JSON. |
+| North West regional standards | [SS27 long-course qualifying times](https://swimnorthwest.org/wp-content/uploads/2026/07/SS27_qualifying_times.pdf) | Both genders, ages 11–12 to 17+, 50m. Converted SC times accepted. | Yes. |
+| National times | Swim England National Summer Meet. There are no published qualifying times: entry is by invitation from the rankings, ages 13 to 18+, 50m only, converted times not accepted. | The **2026 cut-offs** (slowest accepted entry per age and event) come from the meet's accepted-entry and start-list documents. A third-party table of the same figures exists at hertsswimcoach.uk. | Yes, always shown and marked `*` as last year's figures (5.2, 5.3). Check the transcription against Swim England's own 2026 documents. |
+| NW Winter Regionals, Cheshire Junior meet | — | — | **Not added** (Ben's decision). |
 
-Standards are always transcribed by hand into versioned JSON in the repo and reviewed in a PR. The app never reads the PDFs at runtime. They change once a year, the PDFs have typos (`5.15..00`, `3.48..00`, merged cells), and a person should check every value.
+Standards are always transcribed by hand into versioned JSON in the repo and reviewed in a PR. The app never reads the PDFs at runtime.
 
-### 3.2 Swim England terms, robots.txt and privacy
+### 3.2 Swim England terms, volume and privacy
 
-Ben should know about these before the build.
+Swim England's [Terms of Use](https://www.swimming.org/swimengland/website-terms-of-use/) forbid systematically downloading and storing site content without written consent, and robots.txt disallows the biography page. **Ben's decision: carry on with the current approach.** The app stays behind the passcode, is used by one or two people, and keeps the volume low. The build must still follow these rules:
 
-- **Terms of use.** Swim England's [Website Terms of Use](https://www.swimming.org/swimengland/website-terms-of-use/) (linked from the swimmingresults.org Individual Best page) say you must not *"create a database by systematically downloading and storing Site content; use any manual or automatic device in any way to gather Site content … without our express prior written consent."* The current app already reads the biography and up to 85 ranking pages automatically and caches them. Storing snapshots in Redis (section 6) is storage of site content. The risk is low for a private, passcode-protected family tool that makes a few hundred requests a day, but it is not zero. It is a decision for Ben.
-- **robots.txt.** It disallows `/biogs/biogs_details.php` (the PB source) and `/showmeets/`. Robots.txt is aimed at crawlers. A family member typing in a number is closer to a browser visit, but it is still a clear signal.
-- **The legitimate route.** Swim England launched a [secure API in October 2025](https://www.swimming.org/swimengland/se-teams-up-with-club-management-systems-to-simplify-swim-time-access/) for approved club systems, including Swim Manager, which Warrington uses. Asking the club, or emailing `support@swimming.org` / `customerservices@swimming.org` for written consent, would remove the risk.
-- **Rules the build must follow**, whatever Ben decides:
-  - identify the app honestly in the User-Agent;
-  - never try to get past Cloudflare or reCAPTCHA (no headless browsers, no captcha solvers);
-  - at most 2 requests at a time;
-  - back off for 15 minutes after any bot check, shared across instances through Redis;
-  - only look up numbers someone typed in, never enumerate numbers;
-  - cap new-number lookups at 30 an hour.
-- **Children's data.** Looking up any number means handling other children's names, birth years and times. The data is public on Swim England, but the app should not collect it.
-  - Keep the passcode and `noindex`.
-  - Store only swimmers someone explicitly saves, and let them be removed (removing deletes their cached profile and rankings).
-  - Give profile caches a 6-hour expiry.
-  - Never show a list of everyone at a meet. Swims shows only the selected swimmer's rows.
+- identify the app honestly in the User-Agent;
+- never try to get past Cloudflare or reCAPTCHA;
+- at most 2 requests at a time;
+- a 15-minute backoff after any bot check, shared through Redis;
+- rankings come only from the daily snapshot plus rate-limited manual updates (about 85 requests per listed swimmer per day);
+- look up only numbers Ben adds in Settings; there is no free-form lookup and no enumeration of numbers.
+
+Privacy rules:
+
+- Keep the passcode on every page and `noindex`.
+- Store only the swimmers on Ben's list. Removing one in Settings deletes their profile, galas and rankings keys.
+- Swims shows only the selected swimmer's rows, never everyone at a meet.
 
 ## 4. Information architecture
 
@@ -86,43 +81,50 @@ Ben should know about these before the build.
 │ Mia Clarke ▾                     [2027 ▾]   ↻   ⚙     │
 │ SE 1820449 · Girls · age 11 in 2027                   │
 └───────────────────────────────────────────────────────┘
+        ( ◌ Fetching updated times… )   ← only while loading
   Tab content (Swims | PBs | QTs | Rankings)
 ┌ Bottom tab bar (58px, fixed) ─────────────────────────┐
 │  Swims      PBs       QTs      Rankings               │
 └───────────────────────────────────────────────────────┘
 ```
 
-- **Routes**: `/swims` (default; `/` redirects there), `/pbs`, `/qts`, `/rankings` and `/settings` (opened from the gear, not a tab).
+- **Routes**: `/swims` (default; `/` redirects there), `/pbs`, `/qts`, `/rankings` and `/settings` (opened from the gear).
 - **State** lives in the URL first and is remembered in cookies, so a link opens the same view:
-  - `?se=1820449`: the swimmer. Cookie `st_se`. Default `DEFAULT_SE` env, then `1820449`.
-  - `?season=2027`: the championship year. Cookie `st_season`. Default from section 5.6.
-  - Tab-local toggles (`?course=lc`, `?level=nw`, `?age=12&g=m`) stay in the URL only.
+  - `?se=`: the swimmer. Cookie `st_se`. The value **must be on Ben's list**; anything else is ignored and the first swimmer on the list is used.
+  - `?season=`: the season. Cookie `st_season`. Default from 5.7.
+  - Tab-local settings (`?age=13`, `?g=m`, `?level=nat`, `?course=lc`) stay in the URL only.
 - **Header**:
-  - Tapping the swimmer name opens the swimmer sheet.
+  - The swimmer name opens the swimmer picker (Ben's list only).
   - The season pill opens the season sheet.
-  - ↻ refreshes the gala and PBs only, never rankings (section 6).
+  - ↻ refreshes galas and PBs in the background and shows the fetching pill. It never touches rankings.
   - ⚙ opens Settings.
-- **No explanatory paragraphs** on any tab. Dates, windows and sources move into the season sheet and Settings. Each tab may have at most one 12px meta line.
+- **No explanatory paragraphs** on any tab. The only extra text allowed is one 12px meta line and the short asterisk notes from 5.7.
 
 ## 5. Component designs
 
-All sizes are for a 390px-wide phone. Shared tokens and components live in [`docs/mockups/mockups.css`](mockups/mockups.css): 13px tabular figures in tables, 34px table rows, 44px list rows, 12px card radius and the teal palette kept from the current app.
+All sizes are for a 390px-wide phone. Tokens and components are in [`docs/mockups/mockups.css`](mockups/mockups.css): tabular figures in tables (12–13px), 34px table rows, 44px list rows, 12px card radius and the current teal palette.
 
-### 5.1 Swims
+Shared marks:
+
+- **≈** marks a time converted between 25m and 50m with the Swim England equivalent-time algorithm (`lib/convert.ts`). It is shown in muted italic.
+- **\*** on a column header or a single time means the figure is the previous year's because the new one hasn't been released. A one-line note under the table explains it.
+- **Shading**: green means achieved, amber means within 2%.
+
+### 5.1 Swims: last 3 galas
 
 ![Swims](mockups/screenshots/swims.png)
 
-- **Controls row**: a meet dropdown (the current meet; past meets are a later option, see question 7) and a course badge (25m or 50m, from `MEET_COURSE` or the meet).
-- **Meta line**: `8 swims · results checked 18:20`.
-- **Row** (`<details>`, 44px): a position badge (gold, silver and bronze for 1st–3rd), the race (`100 Back`), the time in bold, and a `PB` tag when the time equals or beats the biography PB.
-  - DQ, DNS and DNF replace the time with the status in muted text.
+- **Gala sections**: the 3 most recent galas as accordions, newest first. The newest is open; the other two are collapsed. Each header shows the meet name, a date chip and a `25m · 8` chip (course and number of swims).
+- **Row** (44px): a position badge (gold, silver and bronze for 1st–3rd), the race, the time in bold, and a `PB` tag when it equals the biog PB. DQ, DNS and DNF replace the time in muted text.
 - **Expanded row**: two lines only.
-  - `Cheshire 1:33.00 25m — ✓ 6.19 under` or `needs 0.84`
-  - `North West 1:21.99 50m (yours ≈ 1:27.70) — needs 5.71`. The SC→LC conversion uses the existing `lib/convert.ts`. 100 IM shows `no time`.
-  - Colours: green when achieved, amber within 2%, ink otherwise.
-  - If the swim is outside that level's qualifying window, show `outside window` in place of the gap.
-- **Matching**: the swimmer's rows are found by the name from the biog (or "known as") **and** a club prefix. SportSystems shortens club names, so "Warrington Warriors SC" appears as "Warrington W". Match on the first word of the ranked club, as `SWIMMER_CLUB_MATCH` does today. If two rows match, show both.
-- **Empty states**: `No swims for Mia at this meet yet` and `Enter a Swim England number` (opens the swimmer sheet).
+  - `Cheshire 1:33.00 25m ✓ 6.19 under` or `needs 0.84`
+  - `North West 1:21.99 50m (≈1:27.70) needs 5.71`
+  - The standards follow the season picker and its per-level rules. An asterisk appears on a previous-year time (5.7).
+- **Where galas come from**: whenever the current meet is read (when Swims opens, on ↻, and in the daily cron), the swimmer's rows are saved to `st:galas:{se}`, keyed by meet. Only the newest 3 meets are kept.
+  - The club host replaces each meet with the next one, so history builds up from the first deploy. On day one only the current gala exists, and the older two fill in as she swims.
+  - A SportSystems link pasted in Settings counts as a gala source too.
+- **Matching**: the name from the biog (or "known as") plus a club prefix. SportSystems shortens club names ("Warrington W"), so match on the first word of the ranked club.
+- **Empty states**: `No galas saved yet`. If the list is empty, `No swimmers yet. Add one in Settings.`
 
 ### 5.2 PBs
 
@@ -130,243 +132,316 @@ Collapsed by default:
 
 ![PBs collapsed](mockups/screenshots/pbs.png)
 
-With Freestyle and Backstroke open:
+Freestyle and Backstroke open, compared at age 11:
 
 ![PBs open](mockups/screenshots/pbs-open.png)
 
-- **Controls**: `25m PB | 50m PB` toggle (default 25m) and a two-item legend ("Got it", "Within 2%"). The legend is the only explanatory text.
-- **Accordions** (`<details>`): Freestyle, Backstroke, Breaststroke, Butterfly and IM, **all collapsed by default**. The open state is remembered in `localStorage`.
-  - The summary shows chips like `CHE 4/4` and `NW 0/5`: events achieved out of events that have a standard at this age.
-  - Only events with a PB on either course are listed.
-- **Grid columns**: `Event | PB | CHE | NW | NAT | CHE L`.
-  - Each standard cell shows the **standard time**, shaded green when achieved and amber when within 2%.
-  - A dash means there is no standard for this age (for example county 800 Free at 11, or every national cell under 13).
-- **When a standard counts as achieved**: same rule as today's `compareStandards`. Take the best of the PB on the standard's own course and the other-course PB converted, where the meet accepts conversions. National is 50m only, with no conversions.
-  - For Cheshire, prefer the biog's **calendar-year season best** when its year matches the window start year. For example, the "2026 Short Course" column is exactly the 2027 window, which runs from 1 Jan 2026. Otherwise use the PB. The biog has no PB dates.
+The same swimmer compared as age 13:
+
+![PBs as age 13](mockups/screenshots/pbs-age13.png)
+
+- **Controls**:
+  - a **Compare as age** picker (8 to 18+), defaulting to the swimmer's age in the selected season, with `?age=` in the URL;
+  - a legend: Got it, 2%, ≈ converted.
+- **Accordions**: Freestyle, Backstroke, Breaststroke, Butterfly and IM, **all collapsed by default**, with the open state remembered in `localStorage`.
+  - Summary chips show `CHE 4/4` and `NW 0/5`: events achieved out of events that have a standard at this age.
+- **Grid columns**: `Event | 25m | 50m | CHE | NW | NAT`.
+  - **25m / 50m**: the swimmer's real PB on that course. If there isn't one, show the other course's PB converted and marked `≈` (Mia's 800 Free 50m is `≈12:19.30`). If there is no conversion (100 IM), show a dash.
+  - **CHE** (25m), **NW** (50m) and **NAT** (50m) show the standard time, shaded when achieved.
+- **When a standard counts as achieved**:
+  - Cheshire and NW use the best of the real time on that course and the converted other-course time, because both accept conversions.
+  - National uses **real 50m times only**, because the meet does not accept converted times.
+  - For Cheshire, prefer the biog's calendar-year season best when its year matches the window start. For example, "2026 Short Course" is exactly the 2027 window.
+- **National column**: always shown.
+  - The comparison age picks the band. Below 13, the column uses the youngest national band and the header says `NAT 13*`.
+  - Cells read `—` where there is no event at that age (50s at 13–14) and `via 200` where entry is only through the longer race.
+- **Age offset**: the comparison age applies to the picked season. A level still on an earlier season (NW after Cheshire has rolled over) uses that age minus the gap in years, so its band matches its own season.
 
 ### 5.3 QTs (qualification times)
 
-All levels:
+All levels at age 11:
 
-![QTs all levels](mockups/screenshots/qts.png)
+![QTs all](mockups/screenshots/qts.png)
 
-One level:
+Cheshire only:
 
 ![QTs Cheshire](mockups/screenshots/qts-cheshire.png)
 
+National at age 13:
+
+![QTs National 13](mockups/screenshots/qts-national-13.png)
+
 - **Controls**:
-  - age dropdown (8 to 17+, defaulting to the swimmer's age in the selected season);
-  - `Girls | Boys` (defaulting to the swimmer's gender);
+  - an age picker from **8 to 18+**, so older bands can be looked at (an 11-year-old may already be inside the 13-year-old times), defaulting to the swimmer's age;
+  - `Girls | Boys`, defaulting to the swimmer's gender;
   - level `All | Cheshire | NW | National`.
-- **All** shows the columns `CHE 25 | CHE 50 | NW 50 | NAT`. A single level shows `Event | time`.
+- **All** shows `Event | CHE 25 | NW 50 | NAT`. A single level shows `Event | time`.
   - Rows where every column is empty are hidden.
-  - National is disabled below 13, showing `13+` greyed out.
-- No other text. The season comes from the header pill. Source links live in Settings → Standards.
+  - National follows the same rules as PBs: `NAT 13*` below 13, plus `—` and `via 200` cells.
+- There is no text other than the asterisk notes. The season comes from the header picker.
 
 ### 5.4 Rankings
 
 ![Rankings](mockups/screenshots/rankings.png)
 
-- **Controls**: `25m | 50m` toggle and `Girls 10 · 12 months` on the right.
-- **Meta line**: `Updated today 05:02`. While a build is running it reads `Updating…`, and if one failed, `Swim England blocked the update; showing 28 Nov`.
-- **Rows** (`<details>`): event, CHE, NW, NAT places. `>500` means not in the first 500. A blank means no swim in 12 months.
-  - The expanded row shows each level's place, ranked time, date, meet, an in-window tick, and a `list` link to the Swim England page.
-- **Update now** sits in Settings → Rankings update and is rate-limited to once per 30 minutes per swimmer.
+- **Controls**: `25m | 50m` toggle and `Girls 10 · 12 months`.
+- **Meta line**: `Updated today 05:02 · next update tomorrow`.
+- **Rows**: event, CHE, NW, NAT places. `>300` means not in the first 300. A blank means no swim in 12 months.
+  - Expanded rows show each level's place, ranked time, date, meet and a link to the Swim England list.
+- **Update now** is in Settings, rate-limited to once per 30 minutes per swimmer, and shows the fetching pill (5.5).
 
-### 5.5 Swimmer sheet
+### 5.5 Loading: "Fetching updated times…"
 
-![Swimmer sheet](mockups/screenshots/swimmer.png)
+Saved data (Rankings):
 
-- **Number field**: numeric keyboard, digits only, 6–8 characters. **Load** fetches the biog.
-  - On success the app switches to that swimmer, adds them to the "Saved" list if the user chooses, and closes the sheet.
-  - An unknown number shows `No swimmer found for 1234567`.
-  - A bot check shows `Swim England is blocking lookups; try later`.
-- **Saved list**: up to 6 swimmers. ✕ removes one and deletes their Redis keys.
+![Rankings fetching](mockups/screenshots/rankings-fetching.png)
 
-### 5.6 Season selector
+Saved data (Swims):
+
+![Swims fetching](mockups/screenshots/swims-fetching.png)
+
+A swimmer Ben has just added, with nothing saved yet:
+
+![Rankings first load](mockups/screenshots/rankings-first-load.png)
+
+The rule: **no page waits on Swim England or the club site.** Every page renders from what is saved in Redis, and any live fetch happens in the background.
+
+- **Pill**: centred, sticky just under the header, about 26px tall, a light teal background with a small spinner and the text `Fetching updated times…`. It does not push content down much and never blocks taps.
+  - Use `role="status"` and `aria-live="polite"`.
+  - Under `prefers-reduced-motion`, the spinner becomes a static dot.
+- **When it shows**:
+  - Rankings: a manual **Update now**, a first load, or the daily snapshot being more than 26 hours old.
+  - Swims: on ↻, or on open when the saved gala is more than 2 minutes old on a gala day (when the meet index changed today).
+  - PBs: on ↻, or when the profile is more than 6 hours old.
+  - A swimmer Ben has just added in Settings: on every tab until their first data arrives.
+- **With saved data**: show it straight away. The meta line says how old it is (`Showing yesterday 05:02`). When the background job finishes, the page swaps in the new data and the pill disappears.
+- **With no saved data** (a swimmer just added to the list): the same pill over **placeholder rows**. On Rankings, event names come from the profile as soon as it loads (about 0.5 s), with grey bars in the place cells, and the meta line says `First load for this swimmer · about a minute`. PBs and Swims do the same with their own row shapes.
+- **On failure**: the pill becomes muted text for 5 s, such as `Couldn't update · showing 05:02`, or `Swim England is busy · try later` after a bot check. The saved data stays.
+- **Mechanics** (for the builder):
+  - The server component reads Redis only and renders.
+  - If the data is stale or missing, it starts the job with `after()` from `next/server`, under a Redis lock, and renders `<FetchingPill jobKey=… />`.
+  - That small client component polls `GET /api/status?job=…` every 3 s (backing off to 10 s) and calls `router.refresh()` when the job completes.
+  - Don't use `loading.tsx` or full-page spinners for data refreshes.
+
+### 5.6 Swimmer picker
+
+![Swimmer picker](mockups/screenshots/swimmer.png)
+
+- Opened from the swimmer name at the top left. It is a plain list of Ben's swimmers, showing name and club, gender and birth year from Swim England, with a tick on the current one.
+- **There is no number field and nothing to add or remove here.** Tapping a name switches the swimmer and closes the sheet.
+- Names, club, gender and birth year come from the biog when Ben adds the swimmer. The mockup shows the three seed swimmers.
+
+### 5.7 Season picker
 
 ![Season sheet](mockups/screenshots/season.png)
 
-- A season means a **championship year Y**:
-  - County(Y) is the Cheshire County Championships in year Y: 25m, age at 31 Dec Y, closing in December of Y−1.
-  - Regional(Y) is the North West Summer Regionals in year Y: 50m, age at 31 Dec Y, window from about May of Y−1 to March of Y.
-- **Options**: every year in `data/standards/`, plus the following year marked `Not published yet`.
-- **Default**: the earliest year whose county closing time (Europe/London) is still in the future.
-  - Today (30 Nov 2026) that is **2027**.
-  - From 00:00 on 24 Dec 2026 it becomes **2028**. Until 2028 is transcribed, its columns show the 2027 times in italics marked `guide` (or blanks, see question 3).
-  - North West 2027 stays open until 31 Mar 2027, so the sheet lists each level's own deadline.
-- **Age**: changing the season changes the age (2027 → 11, 2028 → 12) on PBs, QTs and Swims. Rankings keep Swim England's 12-month age, which is age at 31 Dec of the current calendar year. Their default should follow the calendar year instead of the hard-coded `31/12/2026`.
+As on 5 Jan 2027 (season 2028, Cheshire 2028 not released, NW still on 2027):
 
-### 5.7 Settings
+![PBs in 2028](mockups/screenshots/pbs-2028.png)
+
+- **One picker, but each level follows its own closing date.**
+  - A season is a championship year Y. Each level has an *active season*: the earliest year whose closing date (Europe/London) is still in the future.
+  - Cheshire's closing date is 23:59 on 23 Dec of Y−1, and NW's is 31 Mar of Y.
+  - Each level uses **the lower of the picked year and its own active season**.
+- **Default pick**: Cheshire's active season.
+  - Today that is 2027 for everything.
+  - From 24 Dec 2026 the default becomes 2028. Cheshire moves to 2028, but **North West stays on 2027 until 31 Mar 2027**, and its header shows `NW ’27`.
+- **Not yet released**: if a level's year isn't published, use the previous year's times with `*` on the column header (and on single times, as in Swims) and the note `* Based on 2027 times. 2028 times not released yet.`
+  - National is always last year's cut-offs, so it always carries `*` and the note `* National: 2026 cut-offs. 2027 not released yet.`
+- **Age**: the swimmer's age in the picked year (2027 → 11, 2028 → 12) is the default comparison age on PBs, QTs and Swims. Rankings keep Swim England's 12-month age, which is age at 31 Dec of the current calendar year by default instead of the hard-coded `31/12/2026`.
+- **Options** are the years in `data/standards/` plus the next year. The sheet lists each level's own date.
+
+### 5.8 Settings
 
 ![Settings](mockups/screenshots/settings.png)
 
-Settings is a list of four rows: meet results link (the existing feature), saved swimmers, rankings update status with an **Update now** button, and lock. The source notes and standards PDF links that are currently on the Swims page move here, under Standards.
+Settings is a list of four rows: meet results link (the existing feature), **Swimmers** (the admin list), rankings update (last run, **Update now**) and lock. The source notes and links to the standards PDFs move here.
+
+Swimmers (admin):
+
+![Settings swimmers](mockups/screenshots/settings-swimmers.png)
+
+- **The only place swimmers are managed.** It is behind the app passcode like the rest of Settings. Optionally, an `ADMIN_PASSCODE` env var, if set, protects Settings with a second code, so other parents can only pick.
+- **Add**: Ben types a Swim England number and taps **Add**.
+  - The server action checks it against the biog. An unknown number shows `No swimmer found for 1234567`; a bot check shows `Swim England is busy · try later`.
+  - On success it stores name, club, birth year and gender, and starts the profile, galas and first rankings build in the background.
+- **Remove** (✕, with a confirmation): deletes the swimmer and their Redis keys.
+- **No hard cap.** The list starts at 3. Each swimmer adds about 85 requests and about 50 s to the daily rankings job.
+- **Seeding**: if `st:swimmers` is empty on first run, the app adds the numbers in the `SEED_SWIMMERS` env var, one at a time, through the same Add path. That path fetches the biog, stores the details and starts the first build. The numbers stay out of the code. Ben's starting list (Swim England tirefs, details from their public biographies, checked 30 Nov 2026):
+
+  | Tiref | Name | Club | Gender | Born | Comparison age 2027 |
+  | --- | --- | --- | --- | --- | --- |
+  | 1820449 | Mia Clarke | Warrington Warriors SC | Girls | 2016 | 11 |
+  | 1798851 | Zach Hill | Warrington Warriors SC | Boys | 2015 | 12 |
+  | 1742502 | Logan Dearden | Warrington Warriors SC | Boys | 2015 | 12 |
+
+  The order is the switcher order, and the first swimmer is the default.
 
 ## 6. Rankings performance
 
 ### 6.1 Measurements
 
-Replaying exactly what a cold Rankings load does for Mia, from a VM whose Cloudflare edge is `IAD`, the same as Vercel's default `iad1` region:
+Replaying a cold Rankings load for Mia, from a VM whose Cloudflare edge is `IAD`, the same as Vercel's default `iad1` region:
 
 | | |
 | --- | --- |
 | Lookups | 13 SC + 12 LC events × 3 levels = **75 lists**, plus 1 biography |
-| Pages fetched | **85**: county 25, region 25, national 35 (50 Free SC national needed 3 pages; 50 Breast SC national read all 5 and still did not find her) |
-| Concurrency | 2 at a time, 250 ms pause (`mapPool(jobs, 2, 250, …)`) |
+| Pages fetched | **85**: county 25, region 25, national 35 |
+| Concurrency | 2 at a time with a 250 ms pause (`mapPool(jobs, 2, 250, …)`) |
 | Wall time | **49.8 s**. `maxDuration` is 60 s. |
-| Per page | time to first byte **1.0–1.8 s**; connect and TLS under 0.12 s. Each page is about 100 KB. |
-| Bigger pages? | `RecordsToView=500` and `1000` return an **empty** table, so 100 rows is the limit. |
-| Bundle size | Not a factor. There are no client components (`"use client"` appears nowhere). |
+| Per page | time to first byte 1.0–1.8 s; connect and TLS under 0.12 s; about 100 KB |
+| Bigger pages | `RecordsToView=500` and `1000` return an empty table |
+| Bundle size | Not a factor. There are no client components. |
 
-### 6.2 Causes, in order of impact
+### 6.2 Causes
 
-1. **Every cold load does about 85 slow requests in series while the user waits.** Most of the time is Swim England's server building each page, not network distance, so changing region alone barely helps.
-2. **Refresh throws the rankings cache away.** `refreshData` in `app/actions.ts` calls `updateTag("rankings-data")` and sets the `mia_fresh` cookie, even when it is pressed on the Swims tab. Ben uses Refresh after every race, so the next Rankings visit is almost always cold.
-3. **Nothing appears until everything is done.** `app/rankings/page.tsx` is `force-dynamic` and awaits `loadRankings()` before rendering, with no `loading.tsx` or Suspense, so the screen stays blank for the whole time. If a load goes past 60 s it fails; the cells that finished are cached individually, so a retry gets further.
-4. **Smaller factors**:
-   - the cell cache key includes the PB, so a new PB makes that event cold;
-   - `blockedUntil` is a module variable, so the bot-check backoff only applies within one serverless instance;
-   - the biography is fetched again in the rankings path even though Swims just fetched it.
+1. **About 85 slow requests run while the user waits.** Most of the time is Swim England's server building each page, so changing region barely helps.
+2. **Refresh throws the rankings cache away.** `refreshData` calls `updateTag("rankings-data")` and sets `mia_fresh`, even when pressed on Swims.
+3. **Nothing renders until everything finishes.** The page is `force-dynamic`, awaits `loadRankings()`, and has no `loading.tsx` or Suspense. Loads that go past 60 s fail.
+4. **Smaller factors**: the cell cache key includes the PB; `blockedUntil` only applies within one serverless instance; and the biog is fetched again in the rankings path.
 
 ### 6.3 Fixes
 
 | # | Change | Expected impact |
 | --- | --- | --- |
-| R1 | **Separate Refresh from rankings.** ↻ updates the gala and PBs only. Rankings get their own **Update now** in Settings. | Rankings stay warm through a gala day. Most opens become cache hits (under 1 s) straight away. |
-| R2 | **Build rankings in the background into Redis.** A Vercel Cron job (`0 5 * * *`, daily, allowed on Hobby) calls `/api/cron/rankings` (protected by `CRON_SECRET`, `maxDuration` 300). It rebuilds `st:rankings:{se}:{ageAt}` for each saved swimmer, one at a time, under a lock. **Update now** and the first lookup of a new swimmer start the same job with `after()` from `next/server`. The page only reads the snapshot. | Rankings load time drops from about 50 s to one Redis read plus render, **roughly 0.2–0.5 s**, whatever Swim England is doing. A failed or blocked run leaves yesterday's snapshot visible with its date. |
-| R3 | **Show the page immediately.** Render the header, controls and snapshot at once. With no snapshot yet (brand-new swimmer), show `Building rankings… about a minute` and refresh the snapshot every 5 s (`router.refresh()` from a small client component). | First paint under 0.5 s even on the very first lookup. |
-| R4 | **Reuse the profile.** Rankings read `st:profile:{se}` instead of fetching the biog again. Snapshot cells are keyed by event, course and level (not by PB), and each records the time it was ranked with. | Saves 1 request and 0.5 s per build. No extra cold cells after a PB. |
-| R5 | **Read fewer national pages.** Stop national at 3 pages (300). Show `>300` rather than reading pages 4–5, which in the measurement only helped one event and did not find her. | About 2–10 fewer requests per build (~5–12 s off the background job). Not visible to the user. |
-| R6 | **Shared backoff.** Store `st:blocked-until` in Redis with a 15-minute expiry. | Stops parallel instances hitting Swim England after a bot check. |
-| R7 | *(Optional)* Pin functions to `lhr1` (London). | A small gain (under 0.1 s per request). Low priority. |
-
-Load on Swim England falls too. Today it is about 85 requests per cold load, repeated after every Refresh and every hour. After the change it is about 85 requests **per saved swimmer per day**, plus manual updates.
+| R1 | **Separate Refresh from rankings.** ↻ updates galas and PBs only. | Rankings stay warm through gala days. |
+| R2 | **Daily snapshot** (Ben approved). Vercel Cron `0 5 * * *` calls `/api/cron/rankings` (protected by `CRON_SECRET`, `maxDuration` 300). It rebuilds `st:rankings:{se}:{ageAt}` for **every swimmer on Ben's list**, one at a time, under a lock. A run does as many swimmers as fit in about 240 s (about 4), then re-calls itself with a cursor through `after()` for the rest. **Update now** and adding a swimmer in Settings start the same job for one swimmer. | Load time drops from about 50 s to one Redis read plus render, **about 0.2–0.5 s**. A failed run leaves the previous snapshot visible with its date. |
+| R3 | **Saved data first, with the fetching pill** (5.5). | First paint under 0.5 s every time, including a just-added swimmer's first load (placeholder rows, then data in about a minute). |
+| R4 | **Reuse the profile** (`st:profile:{se}`), and key snapshot cells by event, course and level instead of the PB. | One request fewer per build, and no cold cells after a PB. |
+| R5 | **Read at most 3 national pages** (`>300`). | About 2–10 fewer requests per build. |
+| R6 | **Shared backoff** in `st:blocked-until`. | No instance keeps hitting Swim England after a bot check. |
+| R7 | *(Optional)* pin functions to `lhr1`. | Under 0.1 s per request. |
 
 ## 7. Data model
 
 ### 7.1 Standards (repo, not Redis)
 
-Replace `data/qualifying-times.json` with one file per meet and season, plus an index:
-
 ```
 data/standards/index.json
 data/standards/cheshire-county-2027.json
 data/standards/senw-summer-2027.json
+data/standards/se-national-summer-2026.json
 ```
 
 ```jsonc
-// data/standards/cheshire-county-2027.json
 {
   "id": "cheshire-county-2027",
   "level": "county",            // county | regional | national
   "season": 2027,               // championship year Y
   "name": "Cheshire County Championships 2027",
   "short": "CHE",
-  "kind": "consideration",      // consideration | qualifying | estimate
+  "kind": "consideration",      // consideration | qualifying | cutoff
   "course": "SC",
   "acceptsConverted": true,
   "ageAt": "2027-12-31",
-  "window": { "from": "2026-01-01", "until": "2026-12-23T23:59:00+00:00" },
+  "closes": "2026-12-23T23:59:00+00:00",
+  "window": { "from": "2026-01-01" },
   "source": { "url": "https://results.swimcheshire.org/…/2027ConsiderationTimes.pdf", "checked": "2026-11-30" },
   "bands": [
     { "label": "10", "minAge": 10, "maxAge": 10,
-      "female": { "50-freestyle": "36.50", "…": "…" },
-      "male":   { "50-freestyle": "36.50", "…": "…" } }
+      "female": { "50-freestyle": "36.50" },
+      "male":   { "50-freestyle": "36.50" } }
   ]
 }
 ```
 
-- `index.json` lists meet ids by level and season. The season selector reads it.
-- Boys' columns must be transcribed from both PDFs. They are present but not in the current JSON.
+- **National file**: `kind: "cutoff"`, `course: "LC"` and `acceptsConverted: false`, with bands 13 to 18+ for both genders. A value is a time, `"-"` (no event) or `"via 200"` / `"via 100"`.
+- **Fallback**: a season with no file falls back to the latest earlier file, with `fallback: true`. That flag drives the asterisk.
+- **Boys' columns** must be transcribed from all three sources. They are not in the current JSON.
 - **Tests**:
   - every time parses;
-  - every band has both genders;
+  - both genders are present;
   - each level/season pair appears at most once;
-  - times get slower as age goes down (a warning only, since the PDFs sometimes break this).
-- "CHE L" is **derived** (county SC converted to LC), not stored, pending question 1.
+  - the active season is correct on either side of 23/24 Dec and 31 Mar/1 Apr (Europe/London);
+  - the comparison-age offset is right.
 
-### 7.2 Redis (Upstash, REST, existing integration)
+### 7.2 Redis (Upstash REST, existing integration)
 
 | Key | Value | Expiry | Notes |
 | --- | --- | --- | --- |
-| `st:results-index` | `{url, savedAt}` | none | Rename of `mia:results-index`. Read the old key when the new one is missing. |
-| `st:swimmers` | `[{se, name, club, yob, gender, addedAt}]`, max 6 | none | Saved list and cron targets |
-| `st:profile:{se}` | `{profile, fetchedAt}` (parsed biog) | 6 h | ↻ bypasses it |
-| `st:rankings:{se}:{ageAt}` | `{cells:[{event, course, level, rank, time, date, meet, href, note}], fetchedAt, ms, blocked}` | none, overwritten | Deleted when the swimmer is removed |
-| `st:rankings-lock:{se}` | `1` | 300 s, `SET NX` | One build at a time |
-| `st:rankings-manual:{se}` | `1` | 1800 s | Rate limit for **Update now** |
+| `st:results-index` | `{url, savedAt}` | none | Rename of `mia:results-index`; read the old key as a fallback |
+| `st:swimmers` | `[{se, name, club, yob, gender, addedAt}]` | none | Ben's list. Written only by the Settings admin actions. Cron targets. |
+| `st:profile:{se}` | `{profile, fetchedAt}` | 7 days (stale after 6 h) | Kept beyond 6 h so there is always something to show |
+| `st:galas:{se}` | `[{meetKey, name, date, course, swims:[…], savedAt}]`, newest 3 | none | Swims history |
+| `st:rankings:{se}:{ageAt}` | `{cells:[…], fetchedAt, ms, blocked}` | none, overwritten | Daily snapshot |
+| `st:job:{kind}:{se}` | `{state: running\|done\|failed, startedAt, finishedAt, error}` | 600 s | Drives the fetching pill; `SET NX` acts as the lock |
+| `st:rankings-manual:{se}` | `1` | 1800 s | Rate limit for Update now |
 | `st:blocked-until` | epoch ms | 900 s | Shared bot-check backoff |
-| `st:lookups:{yyyymmddhh}` | counter (`INCR`) | 3600 s | Cap of 30 new-number lookups an hour |
-| `st:meet:{hash(url)}:{se}` | that swimmer's rows at that meet | 400 days | **Optional**, only if Ben wants a swims history (question 7) |
-
-Gala results stay in the Next data cache (2–5 min) as today. They change by the minute on gala day and are not worth keeping.
+| `st:cron-cursor` | index into `st:swimmers` | 3600 s | Where a chained cron run resumes |
 
 ### 7.3 Environment
 
-- **Add** `DEFAULT_SE` (default `1820449`) and `CRON_SECRET`.
-- **Remove**:
-  - `SWIMMER_NAME`, `SWIMMER_MEMBERSHIP`, `SWIMMER_YEAR_OF_BIRTH`, `SWIMMER_GENDER` (these now come from the biog);
-  - `SWIMMER_CLUB_MATCH` (now derived from the ranked club; it can stay as an override);
-  - `RANKINGS_REVALIDATE_SECONDS`.
-- `RANKINGS_AGE_AT` stays as an override only. By default it is 31 Dec of the current year.
+- **Add** `CRON_SECRET` and `SEED_SWIMMERS=1820449,1798851,1742502`, which is used only when `st:swimmers` is empty. `ADMIN_PASSCODE` is optional. The live list lives in Redis and never in code. The `1820449` default in `lib/config.ts` goes.
+- **Remove** `SWIMMER_NAME`, `SWIMMER_MEMBERSHIP`, `SWIMMER_YEAR_OF_BIRTH`, `SWIMMER_GENDER` and `RANKINGS_REVALIDATE_SECONDS`.
+- `SWIMMER_CLUB_MATCH` and `RANKINGS_AGE_AT` stay as optional overrides.
 
 ## 8. Notes for the builder
 
-The build should change as few files as it can and keep the existing parsers and tests, which are the valuable part.
+Keep the existing parsers and tests; they are the valuable part.
 
-- **Swimmer**: `lib/config.ts` drops the hard-coded swimmer. A new `lib/swimmer.ts` resolves the swimmer from `?se` / `st_se` / `DEFAULT_SE`. `namesMatch(profile.name, SWIMMER_NAME)` checks go; the biog's own member number check stays.
-- **Standards**: `lib/standards.ts` gets `standardFor(level, season, event, age, gender)`. `lib/season.ts` handles options and the default, with unit tests around 23/24 Dec in Europe/London. `lib/windows.ts` reads windows from the meet files.
-- **Rankings**: `lib/load-rankings.ts` splits into `lib/rankings/build.ts` (the existing fetch and parse loop, minus `unstable_cache`) and `lib/rankings/store.ts` (Redis). Add `app/api/cron/rankings/route.ts` and `vercel.json` `crons`.
-- **Redis**: `lib/results-store.ts` becomes `lib/store.ts`, a general helper for Upstash REST commands.
-- **UI**: new components `Header`, `TabBar`, `SwimmerSheet`, `SeasonSheet`, `SwimsList`, `PbGrid`, `QtTable` and `RankingsTable`.
-  - Keep them server components where possible: `<details>` for expanding, and links for toggles.
-  - Client components only for the two sheets, accordion memory and polling.
+- **Swimmer**: `lib/swimmer.ts` resolves the swimmer from `?se`, then `st_se`, then the first entry in `st:swimmers`. A number not on the list is ignored. The `namesMatch(…, SWIMMER_NAME)` checks go; the biog's member-number check stays. Gala rows are matched on the stored name and club.
+- **Admin actions**: `addSwimmer(se)` and `removeSwimmer(se)` are server actions that run only after the passcode (and `ADMIN_PASSCODE`, if set) is checked. No other code path writes `st:swimmers`.
+- **Standards and season**: `lib/standards.ts` gets `standardFor(level, season, event, age, gender)`, which returns `{time, raw, fallback}`. `lib/season.ts` handles active seasons, the effective season per level and the age offset.
+- **Background jobs**: `lib/jobs.ts` (start, status, lock), `app/api/status/route.ts`, `app/api/cron/rankings/route.ts`, and `vercel.json` `crons`. The cron also refreshes saved swimmers' galas.
+- **Rankings**: `lib/load-rankings.ts` splits into `lib/rankings/build.ts` and `lib/rankings/store.ts`.
+- **Redis**: `lib/results-store.ts` becomes `lib/store.ts`.
+- **UI**: `Header`, `TabBar`, `FetchingPill` (client), `SwimmerSheet` (client), `SeasonSheet` (client), `GalaList`, `PbGrid`, `QtTable`, `RankingsTable`.
+  - Use `<details>` for expanding, and links for toggles.
   - Replace `globals.css` with the tokens from `docs/mockups/mockups.css`.
-- **Wording**: the visible title changes from "Mia Clarke" to the selected swimmer.
 
 **Acceptance checks** (phone at 390px):
 
 - No tab has a paragraph of explanation.
-- Swims with 8 races fits in one screen.
-- PBs opens with all accordions collapsed.
-- QTs changes age, gender and level without reloading the page.
-- Rankings opens in under 1 s with a snapshot present.
-- ↻ does not touch rankings.
-- After 23 Dec 2026 (Europe/London) the default season is 2028.
-- An unknown SE number shows "No swimmer found".
-- `npm test` passes, with new tests for the season default, standards files and snapshot read/write.
+- Swims shows 3 galas with the newest open.
+- PBs opens collapsed, marks converted times `≈`, always shows NAT, and changing the comparison age changes the bands.
+- QTs offers ages 8 to 18+.
+- On 24 Dec 2026 the default season is 2028: CHE shows `*` with the note, and NW shows `NW ’27` until 31 Mar 2027.
+- Rankings opens in under 1 s from a snapshot.
+- No page waits on an external site. Every refresh shows the pill over saved data.
+- A new swimmer sees the pill with placeholder rows, not a blank page.
+- The switcher lists Mia Clarke, Zach Hill and Logan Dearden and has no text field. `?se=` with a number not on the list shows Mia.
+- Adding or removing a swimmer works only in Settings. After the cron run, every swimmer on the list has a snapshot from today.
+- ↻ never touches rankings.
+- `npm test` passes, with new tests for seasons, standards files, the snapshot store and the job lock.
 
 ## 9. Evolve in place or start a fresh app?
 
-**Evolve in place, in a new PR series.** Reasons:
+**Evolve in place, in a new PR series.**
 
-- **The hard parts already exist and are tested against saved pages**: the biography parser, the SportSystems frameset and result parsers, the rankings table parser (including tie handling), the course-conversion algorithm and its published check, the qualifying-gap logic, the passcode gate and Upstash wiring. A fresh app would copy all of it.
-- **The requested changes are mostly presentation plus three seams**: who the swimmer is (config to URL/cookie), which season (one JSON to a folder of meets), and how rankings are produced (in the request to a Redis snapshot). None needs a different framework or host.
-- **The Vercel project, domain, passcode and Upstash integration stay as they are.** Nothing needs reconnecting.
-- **What a fresh start would buy** is a generic repo name and no "Mia" defaults. That costs one rename, not a rewrite.
+- **The tested hard parts already exist**: the biog, SportSystems and rankings parsers, the course conversion, the qualifying-gap logic, the passcode gate and the Upstash wiring.
+- **The changes are presentation plus a few seams**: who the swimmer is, which season, and background jobs with snapshots. None needs a different framework or host.
+- **The Vercel project, passcode and Upstash setup stay as they are.**
 
-Suggested PR order, so each can be reviewed and shipped alone:
+Suggested PR order:
 
-1. **Standards v2 + season selector + QTs tab**: data and UI, no change to how Swim England is read. Fixes the county deadline.
-2. **Rankings snapshot**: Redis store, cron, Refresh decoupled, instant render. Gives the biggest speed-up.
-3. **Any swimmer**: swimmer sheet, saved list, rate limit, removal of the `SWIMMER_*` env vars.
-4. **Compact Swims, PBs and Rankings UI**: header, tab bar and grids from the mockups.
+1. **Standards v2 + season picker + QTs tab**: data and UI only. Fixes the county deadline.
+2. **Snapshots, background jobs and the fetching pill**, with rankings first. Refresh is decoupled.
+3. **Curated swimmers + last 3 galas**: Settings → Swimmers, seeding, the switcher sheet, a cron over the list, and gala history.
+4. **Compact Swims, PBs and Rankings UI** from the mockups.
 
-## 10. Questions for Ben
+## 10. Ben's decisions (30 Nov 2026)
 
-1. **"Long course Cheshire"**: there is no Cheshire long-course championship on Swim Cheshire's 2026/2027 pages. Did you mean (a) the Cheshire 25m times converted to 50m (what the mockups show as `CHE L`), (b) a specific meet (which one?), or (c) drop the column?
-2. **National**: Swim England publishes no national qualifying times. The National Summer Meet is invitation-only from the rankings, ages 13+, 50m only. For Mia's age the column would always be blank. Should it (a) be hidden until 13, (b) show estimated cut-offs from the last meet's accepted entries, marked "est.", or (c) be dropped?
-3. **Between 24 Dec and the 2028 publication**: should 2028 columns show the 2027 times as a marked guide (mockup), or stay blank?
-4. **One season pill or one per level?** North West 2027 stays open until 31 Mar 2027 after Cheshire 2027 closes. The proposal is one pill, with each level's deadline in the sheet.
-5. **Other swimmers**: whose numbers will you enter (siblings, friends, club mates)? Is a saved list of up to 6 enough?
-6. **Swim England terms**: are you happy to continue on a private, low-volume basis, or would you rather ask Swim England or the club (Swim Manager API) for permission first?
-7. **Swims history**: the club host replaces each meet's files with the next one. Should the app keep each saved swimmer's rows per meet in Redis, so Swims can show past galas?
-8. **Extra levels later**: do you want NW Winter (25m, 14/Under and up) or the Cheshire Junior / Level 3 meet once they are published?
+1. **Long course**: support both. Show the real 50m (or 25m) time where it exists, otherwise the converted time marked `≈`. The earlier "Cheshire long course" column is replaced by the 25m and 50m PB columns. Cheshire only publishes 25m standards.
+2. **National**: always shown. QTs ages go up to 18+. PBs keep the NAT column at every age, with a comparison-age picker that defaults to the swimmer's age.
+3. **Before 2028 is published**: show 2027 times with `*` and a short note.
+4. **Season**: one picker, but each level follows its own closing date. NW stays on the current season until 31 Mar even after Cheshire has rolled over.
+5. **Swimmers**: Ben curates the list. It starts with 1820449 (Mia Clarke), 1798851 (Zach Hill) and 1742502 (Logan Dearden), and he adds more on request. It is managed only in Settings, behind the passcode. Users pick from the switcher; there is no free-form number lookup. The daily rankings snapshot runs for every swimmer on the list.
+6. **Data approach**: carry on as now, behind the passcode, for 1–2 users, at low volume, with the daily rankings snapshot.
+7. **Swims**: keep and show the last 3 galas.
+8. **No NW Winter or Cheshire Junior levels.**
+9. **Loading**: show saved data at once, with a small "Fetching updated times…" pill while newer data loads. A swimmer with nothing saved sees the same message with placeholder rows.
+
+Open questions for Ben, all small:
+
+- **Admin code**: should Settings get a second code (`ADMIN_PASSCODE`) so other parents who know the app passcode can pick a swimmer but can't change the list?
+- **Boys' standards**: Zach and Logan need the boys' columns for Cheshire 2027, NW SS27 and the National cut-offs. These get transcribed from the PDFs. Ben could spot-check them.
+- **Gala history**: it starts filling in when this ships, so only the current meet shows at first. Should Ben paste older SportSystems links in Settings to backfill?
+
+Otherwise the remaining step is Ben's approval of this spec and the mockups.
 
 ## 11. Not in scope
 
 - Implementing any of this.
 - Merging, deploying, or changing the Vercel or Upstash configuration.
 - Reading Swim England pages that are behind Cloudflare or a login.
-- Para standards.
+- Para standards, NW Winter and the Cheshire Junior meet.
